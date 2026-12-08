@@ -1,0 +1,56 @@
+name: Release
+
+# Push a tag like v1.0.1 to build installers and attach them to a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  installers:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            npm_os: win32
+            flag: --win
+          - os: macos-latest
+            npm_os: darwin
+            flag: --mac
+          - os: ubuntu-latest
+            npm_os: linux
+            flag: --linux
+    env:
+      # The project's .npmrc pins os=win32; each runner installs for its own system.
+      npm_config_os: ${{ matrix.npm_os }}
+      # The macOS build is not code-signed.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      # Naming this repository as the update source is what lets the installed app find new releases.
+      - run: >
+          npx electron-builder ${{ matrix.flag }} --publish never
+          -c.publish.provider=github
+          -c.publish.owner=${{ github.repository_owner }}
+          -c.publish.repo=${{ github.event.repository.name }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.zip
+            release/*.blockmap
+            release/latest*.yml
