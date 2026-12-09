@@ -407,7 +407,8 @@ class AppController extends ChangeNotifier {
     queue.removeAt(index);
     _played.remove(item);
     queueKeys.remove(item);
-    thumbs.remove(item.path)?.dispose();
+    // Another entry for the same file still shows this thumbnail.
+    if (!queue.any((other) => other.path == item.path)) thumbs.remove(item.path)?.dispose();
     selected = math.min(index, queue.length - 1);
     if (!wasCurrent) {
       current = currentItem != null ? queue.indexOf(currentItem!) : -1;
@@ -593,7 +594,13 @@ class AppController extends ChangeNotifier {
     if (cover == null) return;
     final small = await thumbnail(cover, _thumbPx);
     cover.dispose();
-    if (small != null) thumbs[info.path] = small;
+    if (small == null) return;
+    // Two loads of the same file can race here: keep the first thumbnail.
+    if (thumbs.containsKey(info.path)) {
+      small.dispose();
+    } else {
+      thumbs[info.path] = small;
+    }
   }
 
   void _lookUpLyrics(QueueItem item, int token) {
