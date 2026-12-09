@@ -101,14 +101,14 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
   /// On touch screens the art is the big control: double tap plays or pauses, a sideways swipe
   /// changes track, up opens the queue, down the lyrics, a long press the menu.
   Widget _artGestures(Widget child) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onDoubleTap: Ui.touch ? app.togglePlay : (isDesktop ? app.toggleMini : null),
-        onTap: Ui.touch ? app.pointerMoved : null,
-        onLongPress: Ui.touch ? () => app.show(app.menu.open) : null,
-        onHorizontalDragEnd: Ui.touch ? (details) => _swipe(details.primaryVelocity ?? 0, horizontal: true) : null,
-        onVerticalDragEnd: Ui.touch ? (details) => _swipe(details.primaryVelocity ?? 0, horizontal: false) : null,
-        child: child,
-      );
+    behavior: HitTestBehavior.opaque,
+    onDoubleTap: Ui.touch ? app.togglePlay : (isDesktop ? app.toggleMini : null),
+    onTap: Ui.touch ? app.pointerMoved : null,
+    onLongPress: Ui.touch ? () => app.show(app.menu.open) : null,
+    onHorizontalDragEnd: Ui.touch ? (details) => _swipe(details.primaryVelocity ?? 0, horizontal: true) : null,
+    onVerticalDragEnd: Ui.touch ? (details) => _swipe(details.primaryVelocity ?? 0, horizontal: false) : null,
+    child: child,
+  );
 
   void _swipe(double velocity, {required bool horizontal}) {
     if (velocity.abs() < 250) return;
@@ -123,8 +123,11 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
 
   /// Android's back gesture closes what is open, then leaves.
   void _back() {
-    if (app.anyPanelOpen) {
-      app.closePanels();
+    if (app.queueSearchFocus.hasFocus) {
+      app.queueSearchFocus.unfocus();
+      app.rootFocus.requestFocus();
+    } else if (app.anyPanelOpen) {
+      app.backFromPanel();
     } else if (app.queueOpen) {
       app.toggleQueue(false);
     } else if (app.cinema) {
@@ -135,6 +138,14 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
       app.toggleAmbient();
     } else if (app.mini) {
       app.toggleMini();
+    } else if (Platform.isAndroid) {
+      // Leave the way music players do: the app goes behind, and the music keeps playing.
+      unawaited(
+        const MethodChannel('ascii_music/app').invokeMethod<bool>('background').catchError((_) async {
+          await SystemNavigator.pop();
+          return false;
+        }),
+      );
     } else {
       unawaited(SystemNavigator.pop());
     }
@@ -223,33 +234,33 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
     } else {
       artRect = Rect.fromLTRB(0, top, size.width, math.max(top + 1, size.height - barH));
     }
-    children.add(Positioned.fromRect(
-      rect: artRect,
-      child: Listener(
-        onPointerSignal: (event) => wheelVolume(event, app),
-        child: _artGestures(
-          Container(
-            foregroundDecoration: cinema ? BoxDecoration(border: Border.all(color: Ui.rule)) : null,
-            child: Stack(fit: StackFit.expand, children: [
-              _Art(app),
-              if (app.dragOver) const Padding(padding: EdgeInsets.all(6), child: _DashedBorder()),
-            ]),
+    children.add(
+      Positioned.fromRect(
+        rect: artRect,
+        child: Listener(
+          onPointerSignal: (event) => wheelVolume(event, app),
+          child: _artGestures(
+            Container(
+              foregroundDecoration: cinema ? BoxDecoration(border: Border.all(color: Ui.rule)) : null,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _Art(app),
+                  if (app.dragOver) const Padding(padding: EdgeInsets.all(6), child: _DashedBorder()),
+                ],
+              ),
+            ),
           ),
         ),
       ),
-    ));
+    );
 
     // Text set over the art: each block is a solid corner box.
     if (!full && !app.lyricsOpen) {
       children.add(Positioned(top: top, right: 0, child: _Clock(app, _frame)));
     }
     if (cinema) {
-      children.add(Positioned(
-        left: artRect.left,
-        top: artRect.bottom + 10,
-        width: artRect.width,
-        child: _CineInfo(app, _frame),
-      ));
+      children.add(Positioned(left: artRect.left, top: artRect.bottom + 10, width: artRect.width, child: _CineInfo(app, _frame)));
     } else if (app.showEmpty) {
       if (!ambient) children.add(Positioned(left: 0, bottom: barH, child: _Empty(_frame, size.width)));
     } else {
@@ -278,29 +289,35 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
         onSeek: (seconds) => app.player.seek(seconds - app.settings.lyricOffset),
         style: style,
       );
-      children.add(Positioned.fromRect(
-        rect: rect,
-        child: cinema ? view : Container(color: Ui.bg.withValues(alpha: hazy ? 0.5 : 0.7), child: view),
-      ));
+      children.add(
+        Positioned.fromRect(
+          rect: rect,
+          child: cinema
+              ? view
+              : Container(
+                  color: Ui.bg.withValues(alpha: hazy ? 0.5 : 0.7),
+                  child: view,
+                ),
+        ),
+      );
       final kind = app.lyricsKindLabel;
       if (!cinema && kind.isNotEmpty) {
-        children.add(Positioned(
-          top: top,
-          left: 0,
-          child: Glass(padding: EdgeInsets.fromLTRB(Ui.pad, 3, 1.5 * Ui.ch, 6), child: Txt(kind, color: Ui.dim)),
-        ));
+        children.add(
+          Positioned(
+            top: top,
+            left: 0,
+            child: Glass(
+              padding: EdgeInsets.fromLTRB(Ui.pad, 3, 1.5 * Ui.ch, 6),
+              child: Txt(kind, color: Ui.dim),
+            ),
+          ),
+        );
       }
     }
 
     // The queue.
     if (app.queueOpen && !mini) {
-      children.add(Positioned(
-        top: top,
-        right: 0,
-        bottom: barH,
-        width: math.min(52 * Ui.ch, size.width * 0.88),
-        child: QueuePanel(app),
-      ));
+      children.add(Positioned(top: top, right: 0, bottom: barH, width: math.min(52 * Ui.ch, size.width * 0.88), child: QueuePanel(app)));
     }
 
     // The title bar.
@@ -309,48 +326,59 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
     // Whatever panel is open, over everything but the bar.
     final panel = _panel();
     if (panel != null) {
-      children.add(Positioned(
-        left: 0,
-        right: 0,
-        top: full ? 0 : top,
-        bottom: full ? 0 : barH,
-        child: OverlayArea(onClose: app.closePanels, child: panel),
-      ));
+      children.add(
+        Positioned(
+          left: 0,
+          right: 0,
+          top: full ? 0 : top,
+          bottom: full ? 0 : barH,
+          child: OverlayArea(onClose: app.closePanels, child: panel),
+        ),
+      );
     }
 
     // The bar; in ambient mode and cinema view it slides away until the pointer moves.
-    final bar = phone ? _PhoneControls(app, _frame) : Listener(onPointerSignal: (event) => wheelVolume(event, app), child: Bar(app: app, frame: _frame));
-    children.add(Positioned(
-      left: 0,
-      right: 0,
-      bottom: 0,
-      height: barH,
-      child: full
-          ? ClipRect(
-              child: AnimatedSlide(
-                // Touch screens keep the controls up, except in ambient mode, where a tap shows them.
-                offset: app.peek || (Ui.touch && !ambient) ? Offset.zero : const Offset(0, 1),
-                duration: const Duration(milliseconds: 250),
-                child: bar,
-              ),
-            )
-          : bar,
-    ));
+    final bar = phone
+        ? _PhoneControls(app, _frame)
+        : Listener(
+            onPointerSignal: (event) => wheelVolume(event, app),
+            child: Bar(app: app, frame: _frame),
+          );
+    children.add(
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: barH,
+        child: full
+            ? ClipRect(
+                child: AnimatedSlide(
+                  // Touch screens keep the controls up, except in ambient mode, where a tap shows them.
+                  offset: app.peek || (Ui.touch && !ambient) ? Offset.zero : const Offset(0, 1),
+                  duration: const Duration(milliseconds: 250),
+                  child: bar,
+                ),
+              )
+            : bar,
+      ),
+    );
 
     // The toast, over everything.
     if (app.toastText.isNotEmpty) {
-      children.add(Positioned(
-        top: top,
-        left: 0,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: math.max(0, size.width - 14 * Ui.ch)),
-          child: Container(
-            color: Palette.of(context).accent,
-            padding: EdgeInsets.fromLTRB(Ui.pad, 3, 1.5 * Ui.ch, 3),
-            child: Txt(app.toastText, color: Ui.bg),
+      children.add(
+        Positioned(
+          top: top,
+          left: 0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: math.max(0, size.width - 14 * Ui.ch)),
+            child: Container(
+              color: Palette.of(context).accent,
+              padding: EdgeInsets.fromLTRB(Ui.pad, 3, 1.5 * Ui.ch, 3),
+              child: Txt(app.toastText, color: Ui.bg),
+            ),
           ),
         ),
-      ));
+      );
     }
 
     return Stack(clipBehavior: Clip.hardEdge, children: children);
@@ -366,48 +394,59 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
     final art = Rect.fromLTWH((size.width - side) / 2, pad, side, side);
 
     if (app.lyricsOpen) {
-      children.add(Positioned(
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: controlsH,
-        child: _artGestures(LyricsView(
-          lyrics: app.lyrics,
-          version: app.lyricsVersion,
-          emptyMessage: app.lyricsMissing,
-          time: () => app.player.time + app.settings.lyricOffset,
-          kick: () => app.view.kick,
-          onSeek: (seconds) => app.player.seek(seconds - app.settings.lyricOffset),
-          style: LyricsStyle.cinemaNarrow,
-        )),
-      ));
+      children.add(
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: controlsH,
+          child: _artGestures(
+            LyricsView(
+              lyrics: app.lyrics,
+              version: app.lyricsVersion,
+              emptyMessage: app.lyricsMissing,
+              time: () => app.player.time + app.settings.lyricOffset,
+              kick: () => app.view.kick,
+              onSeek: (seconds) => app.player.seek(seconds - app.settings.lyricOffset),
+              style: LyricsStyle.cinemaNarrow,
+            ),
+          ),
+        ),
+      );
     } else {
       children.add(Positioned.fromRect(rect: art, child: _artGestures(_Art(app))));
-      children.add(Positioned(
-        left: pad,
-        right: pad,
-        top: art.bottom + 14,
-        bottom: controlsH,
-        child: app.showEmpty ? _PhoneEmpty(_frame) : _PhoneInfo(app, _frame),
-      ));
+      children.add(Positioned(left: pad, right: pad, top: art.bottom + 14, bottom: controlsH, child: app.showEmpty ? _PhoneEmpty(_frame) : _PhoneInfo(app, _frame)));
     }
     if (app.queueOpen) {
       children.add(Positioned(left: 0, right: 0, top: 0, bottom: controlsH, child: QueuePanel(app)));
     }
     children.add(Positioned(left: 0, right: 0, bottom: 0, height: controlsH, child: _PhoneControls(app, _frame)));
+    // Boxes open above the controls, so the tab bar stays to close them and the music stays in reach.
     final panel = _panel();
-    if (panel != null) children.add(Positioned.fill(child: OverlayArea(onClose: app.closePanels, child: panel)));
-    if (app.toastText.isNotEmpty) {
-      children.add(Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        child: Container(
-          color: Palette.of(context).accent,
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: pad),
-          child: Txt(app.toastText, color: Ui.bg, ellipsis: false, align: TextAlign.center),
+    if (panel != null) {
+      children.add(
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: controlsH,
+          child: OverlayArea(onClose: app.closePanels, child: panel),
         ),
-      ));
+      );
+    }
+    if (app.toastText.isNotEmpty) {
+      children.add(
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Container(
+            color: Palette.of(context).accent,
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: pad),
+            child: Txt(app.toastText, color: Ui.bg, ellipsis: false, align: TextAlign.center),
+          ),
+        ),
+      );
     }
     return Stack(clipBehavior: Clip.hardEdge, children: children);
   }
@@ -434,13 +473,15 @@ class _Art extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return LayoutBuilder(builder: (context, constraints) {
-      app.view.resize(constraints.biggest, dpr);
-      return RepaintBoundary(
-        key: app.artKey,
-        child: CustomPaint(painter: AsciiPainter(app.view), size: constraints.biggest, isComplex: true, willChange: true),
-      );
-    });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        app.view.resize(constraints.biggest, dpr);
+        return RepaintBoundary(
+          key: app.artKey,
+          child: CustomPaint(painter: AsciiPainter(app.view), size: constraints.biggest, isComplex: true, willChange: true),
+        );
+      },
+    );
   }
 }
 
@@ -490,38 +531,43 @@ class _Backdrop extends StatelessWidget {
     final palette = Palette.of(context);
     final item = app.currentItem;
     final thumb = item == null ? null : app.thumbs[item.path];
-    return LayoutBuilder(builder: (context, constraints) {
-      final size = constraints.biggest;
-      return Stack(fit: StackFit.expand, children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(-0.4, -0.2),
-              radius: 0.7 * math.sqrt(size.width * size.width + size.height * size.height) / math.min(size.width, size.height).clamp(1, double.infinity),
-              colors: [palette.tint, Ui.bg],
-            ),
-          ),
-        ),
-        if (thumb != null)
-          Positioned(
-            left: -size.width * 0.15,
-            top: -size.height * 0.15,
-            width: size.width * 1.3,
-            height: size.height * 1.3,
-            child: ImageFiltered(
-              imageFilter: ui.ImageFilter.compose(
-                outer: ui.ImageFilter.blur(sigmaX: 35, sigmaY: 35, tileMode: TileMode.clamp),
-                inner: const ColorFilter.matrix(_saturate16),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(-0.4, -0.2),
+                  radius: 0.7 * math.sqrt(size.width * size.width + size.height * size.height) / math.min(size.width, size.height).clamp(1, double.infinity),
+                  colors: [palette.tint, Ui.bg],
+                ),
               ),
-              child: RawImage(image: thumb, fit: BoxFit.cover, filterQuality: FilterQuality.medium),
             ),
-          ),
-        ListenableBuilder(
-          listenable: frame,
-          builder: (context, _) => ColoredBox(color: Ui.bg.withValues(alpha: (0.6 - 0.14 * app.view.kick).clamp(0, 1))),
-        ),
-      ]);
-    });
+            if (thumb != null)
+              Positioned(
+                left: -size.width * 0.15,
+                top: -size.height * 0.15,
+                width: size.width * 1.3,
+                height: size.height * 1.3,
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.compose(
+                    outer: ui.ImageFilter.blur(sigmaX: 35, sigmaY: 35, tileMode: TileMode.clamp),
+                    inner: const ColorFilter.matrix(_saturate16),
+                  ),
+                  child: RawImage(image: thumb, fit: BoxFit.cover, filterQuality: FilterQuality.medium),
+                ),
+              ),
+            ListenableBuilder(
+              listenable: frame,
+              builder: (context, _) => ColoredBox(color: Ui.bg.withValues(alpha: (0.6 - 0.14 * app.view.kick).clamp(0, 1))),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -547,26 +593,33 @@ class _TitleBar extends StatelessWidget {
     final ownButtons = isDesktop && !mac;
     final text = hidden
         ? const SizedBox.shrink()
-        : Row(children: [
-            const Txt('ascii-music', color: Ui.dim, ellipsis: false, height: Ui.titleH),
-            if (showTrack) ...[SizedBox(width: 2 * Ui.ch), Flexible(child: Txt(app.trackTitle, height: Ui.titleH))],
-            if (app.sleepText.isNotEmpty) ...[SizedBox(width: 2 * Ui.ch), Txt(app.sleepText, color: Ui.dim, ellipsis: false, height: Ui.titleH)],
-            if (app.pinned) ...[
-              SizedBox(width: 2 * Ui.ch),
-              Container(
-                color: palette.accent,
-                padding: EdgeInsets.symmetric(horizontal: Ui.ch),
-                child: const Txt('on top', color: Ui.bg, ellipsis: false),
-              ),
+        : Row(
+            children: [
+              const Txt('ascii-music', color: Ui.dim, ellipsis: false, height: Ui.titleH),
+              if (showTrack) ...[SizedBox(width: 2 * Ui.ch), Flexible(child: Txt(app.trackTitle, height: Ui.titleH))],
+              if (app.sleepText.isNotEmpty) ...[SizedBox(width: 2 * Ui.ch), Txt(app.sleepText, color: Ui.dim, ellipsis: false, height: Ui.titleH)],
+              if (app.pinned) ...[
+                SizedBox(width: 2 * Ui.ch),
+                Container(
+                  color: palette.accent,
+                  padding: EdgeInsets.symmetric(horizontal: Ui.ch),
+                  child: const Txt('on top', color: Ui.bg, ellipsis: false),
+                ),
+              ],
             ],
-          ]);
+          );
     Widget bar = Padding(
       // macOS keeps its traffic lights on the left.
       padding: EdgeInsets.only(left: mac ? 78 : Ui.pad, right: Ui.ch),
       child: text,
     );
     if (isDesktop) bar = DragToMoveArea(child: bar);
-    final content = Row(children: [Expanded(child: bar), if (ownButtons) _WindowButtons()]);
+    final content = Row(
+      children: [
+        Expanded(child: bar),
+        if (ownButtons) _WindowButtons(),
+      ],
+    );
     if (clear) return content;
     return Glass(glass: 0.3, child: content);
   }
@@ -575,17 +628,20 @@ class _TitleBar extends StatelessWidget {
 /// Minimise, maximise and close, as text on the grid.
 class _WindowButtons extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        _WindowButton('─', () => windowManager.minimize()),
-        _WindowButton('□', () async {
-          if (await windowManager.isMaximized()) {
-            await windowManager.unmaximize();
-          } else {
-            await windowManager.maximize();
-          }
-        }),
-        _WindowButton('✕', () => windowManager.close(), danger: true),
-      ]);
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _WindowButton('─', () => windowManager.minimize()),
+      _WindowButton('□', () async {
+        if (await windowManager.isMaximized()) {
+          await windowManager.unmaximize();
+        } else {
+          await windowManager.maximize();
+        }
+      }),
+      _WindowButton('✕', () => windowManager.close(), danger: true),
+    ],
+  );
 }
 
 class _WindowButton extends StatefulWidget {
@@ -603,19 +659,19 @@ class _WindowButtonState extends State<_WindowButton> {
 
   @override
   Widget build(BuildContext context) => MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            width: 46,
-            height: Ui.titleH,
-            alignment: Alignment.center,
-            color: _hovered ? (widget.danger ? const Color(0xffc42b1c) : Ui.hover) : null,
-            child: Txt(widget.glyph, color: _hovered ? Ui.bright : Ui.dim, ellipsis: false),
-          ),
-        ),
-      );
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: GestureDetector(
+      onTap: widget.onTap,
+      child: Container(
+        width: 46,
+        height: Ui.titleH,
+        alignment: Alignment.center,
+        color: _hovered ? (widget.danger ? const Color(0xffc42b1c) : Ui.hover) : null,
+        child: Txt(widget.glyph, color: _hovered ? Ui.bright : Ui.dim, ellipsis: false),
+      ),
+    ),
+  );
 }
 
 /// Top right: the playback position, or a lit counter while recording.
@@ -634,9 +690,10 @@ class _Clock extends StatelessWidget {
         final text = recording
             ? 'rec ${clockTime(app.recorder.elapsed)}'
             : app.currentItem != null
-                ? 't ${app.player.time.toStringAsFixed(2).padLeft(5, '0')}s'
-                : '';
-        if (text.isEmpty || app.mini) return const SizedBox.shrink();
+            ? 't ${app.player.time.toStringAsFixed(2).padLeft(5, '0')}s'
+            : '';
+        // Touch screens always show the time bar, so the corner clock would only repeat it.
+        if (text.isEmpty || app.mini || (Ui.touch && !recording)) return const SizedBox.shrink();
         final padding = EdgeInsets.fromLTRB(1.5 * Ui.ch, 3, Ui.pad, 6);
         final label = Txt(text, color: recording ? Ui.bg : accent, ellipsis: false);
         if (recording) return Container(color: accent, padding: padding, child: label);
@@ -683,24 +740,24 @@ class _Hud extends StatelessWidget {
           if (at >= 0) now = lyrics.lines[at].text;
         }
         final showLyrics = info && !app.lyricsOpen && (now.isNotEmpty || (prev.isNotEmpty && !mini));
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          if (app.trackTitle.isNotEmpty) line(app.trackTitle, Ui.bright),
-          if (info && !mini && app.artistLine.isNotEmpty) line(app.artistLine, Ui.dim),
-          if (showLyrics) ...[
-            if (!mini) const SizedBox(height: 9),
-            if (!mini && prev.isNotEmpty) line(prev, Ui.dim),
-            if (now.isNotEmpty) line(now, Ui.bright),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (app.trackTitle.isNotEmpty) line(app.trackTitle, Ui.bright),
+            if (info && !mini && app.artistLine.isNotEmpty) line(app.artistLine, Ui.dim),
+            if (showLyrics) ...[if (!mini) const SizedBox(height: 9), if (!mini && prev.isNotEmpty) line(prev, Ui.dim), if (now.isNotEmpty) line(now, Ui.bright)],
+            if (info && !mini && !ambient && !app.lyricsOpen) ...[const SizedBox(height: 9), line('letters ${_thousands(app.view.letters)}', Ui.dim)],
           ],
-          if (info && !mini && !ambient && !app.lyricsOpen) ...[
-            const SizedBox(height: 9),
-            line('letters ${_thousands(app.view.letters)}', Ui.dim),
-          ],
-        ]);
+        );
       },
     );
     final maxWidth = mini ? width : math.min(width * 0.8, 72 * Ui.ch);
     final padding = EdgeInsets.fromLTRB(Ui.pad, mini ? 6 : 9, 2 * Ui.ch, mini ? 6 : 9);
-    final box = ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: Padding(padding: padding, child: body));
+    final box = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: Padding(padding: padding, child: body),
+    );
     if (ambient) return box;
     return Glass(child: box);
   }
@@ -723,33 +780,44 @@ class _Empty extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: math.min(width * 0.8, 72 * Ui.ch)),
         child: Padding(
           padding: EdgeInsets.fromLTRB(Ui.pad, 9, 2 * Ui.ch, 9),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            ListenableBuilder(
-              listenable: frame,
-              builder: (context, _) {
-                final blink = DateTime.now().millisecondsSinceEpoch % 1000 < 500 || MediaQuery.disableAnimationsOf(context);
-                return Text.rich(
-                  TextSpan(children: [
-                    TextSpan(text: '> ', style: Ui.text(color: accent)),
-                    if (Ui.touch)
-                      TextSpan(text: 'Pick some music to play', style: Ui.text())
-                    else ...[
-                      TextSpan(text: 'Drop audio files here, or press ', style: Ui.text()),
-                      TextSpan(text: 'o', style: Ui.text(color: Ui.bright)),
-                      TextSpan(text: ' to open them', style: Ui.text()),
-                    ],
-                    TextSpan(text: '_', style: Ui.text(color: blink ? accent : const Color(0x00000000))),
-                  ]),
-                );
-              },
-            ),
-            const SizedBox(height: 9),
-            Wrap(
-              spacing: Ui.touch ? Ui.ch : 2 * Ui.ch,
-              runSpacing: Ui.touch ? 6 : 0,
-              children: [for (final (key, what) in hints) KeyHint(key, what)],
-            ),
-          ]),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListenableBuilder(
+                listenable: frame,
+                builder: (context, _) {
+                  final blink = DateTime.now().millisecondsSinceEpoch % 1000 < 500 || MediaQuery.disableAnimationsOf(context);
+                  return Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '> ',
+                          style: Ui.text(color: accent),
+                        ),
+                        if (Ui.touch)
+                          TextSpan(text: 'Pick some music to play', style: Ui.text())
+                        else ...[
+                          TextSpan(text: 'Drop audio files here, or press ', style: Ui.text()),
+                          TextSpan(
+                            text: 'o',
+                            style: Ui.text(color: Ui.bright),
+                          ),
+                          TextSpan(text: ' to open them', style: Ui.text()),
+                        ],
+                        TextSpan(
+                          text: '_',
+                          style: Ui.text(color: blink ? accent : const Color(0x00000000)),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 9),
+              Wrap(spacing: Ui.touch ? Ui.ch : 2 * Ui.ch, runSpacing: Ui.touch ? 6 : 0, children: [for (final (key, what) in hints) KeyHint(key, what)]),
+            ],
+          ),
         ),
       ),
     );
@@ -764,25 +832,32 @@ class _CineInfo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      ListenableBuilder(
-        listenable: frame,
-        builder: (context, _) {
-          final time = app.player.time;
-          final duration = app.player.duration;
-          return Row(children: [
-            Txt(clockTime(time), color: Ui.bright, ellipsis: false),
-            SizedBox(width: 1.5 * Ui.ch),
-            Expanded(child: TextProgress(fraction: duration > 0 ? time / duration : 0, onSeek: (at) => app.player.seek(at * duration))),
-            SizedBox(width: 1.5 * Ui.ch),
-            Txt(clockTime(duration), color: Ui.dim, ellipsis: false),
-          ]);
-        },
-      ),
-      const SizedBox(height: 8),
-      Txt(app.trackTitle, color: Ui.bright, size: 17, height: 26, align: TextAlign.center),
-      Txt(app.artistLine, color: Ui.dim, align: TextAlign.center),
-    ]);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListenableBuilder(
+          listenable: frame,
+          builder: (context, _) {
+            final time = app.player.time;
+            final duration = app.player.duration;
+            return Row(
+              children: [
+                Txt(clockTime(time), color: Ui.bright, ellipsis: false),
+                SizedBox(width: 1.5 * Ui.ch),
+                Expanded(
+                  child: TextProgress(fraction: duration > 0 ? time / duration : 0, onSeek: (at) => app.player.seek(at * duration)),
+                ),
+                SizedBox(width: 1.5 * Ui.ch),
+                Txt(clockTime(duration), color: Ui.dim, ellipsis: false),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        Txt(app.trackTitle, color: Ui.bright, size: 17, height: 26, align: TextAlign.center),
+        Txt(app.artistLine, color: Ui.dim, align: TextAlign.center),
+      ],
+    );
   }
 }
 
@@ -805,16 +880,16 @@ class _PhoneInfo extends StatelessWidget {
           if (at > 0) prev = lyrics.lines[at - 1].text;
           if (at >= 0) now = lyrics.lines[at].text;
         }
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          Txt(app.trackTitle, color: Ui.bright, size: 17, height: 26, align: TextAlign.center),
-          if (app.artistLine.isNotEmpty) Txt(app.artistLine, color: Ui.fg, align: TextAlign.center),
-          const SizedBox(height: 16),
-          if (prev.isNotEmpty) Txt(prev, color: Ui.fg.withValues(alpha: 0.6), align: TextAlign.center),
-          if (now.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Txt(now, color: Palette.of(context).accent, size: 14, ellipsis: false, align: TextAlign.center),
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Txt(app.trackTitle, color: Ui.bright, size: 17, height: 26, align: TextAlign.center),
+            if (app.artistLine.isNotEmpty) Txt(app.artistLine, color: Ui.fg, align: TextAlign.center),
+            const SizedBox(height: 16),
+            if (prev.isNotEmpty) Txt(prev, color: Ui.fg.withValues(alpha: 0.6), align: TextAlign.center),
+            if (now.isNotEmpty) ...[const SizedBox(height: 4), Txt(now, color: Palette.of(context).accent, size: 14, ellipsis: false, align: TextAlign.center)],
           ],
-        ]);
+        );
       },
     );
   }
@@ -828,51 +903,61 @@ class _PhoneEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Palette.of(context).accent;
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      ListenableBuilder(
-        listenable: frame,
-        builder: (context, _) {
-          final blink = DateTime.now().millisecondsSinceEpoch % 1000 < 500 || MediaQuery.disableAnimationsOf(context);
-          return Text.rich(
-            TextSpan(children: [
-              TextSpan(text: '> ', style: Ui.text(color: accent)),
-              TextSpan(text: 'Pick some music to play', style: Ui.text(color: Ui.bright)),
-              TextSpan(text: '_', style: Ui.text(color: blink ? accent : const Color(0x00000000))),
-            ]),
-          );
-        },
-      ),
-      const SizedBox(height: 14),
-      Wrap(
-        alignment: WrapAlignment.center,
-        spacing: Ui.ch,
-        runSpacing: 8,
-        children: const [
-          KeyHint('j', 'library'),
-          KeyHint('o', 'open files'),
-          KeyHint('d', 'search online'),
-          KeyHint('u', 'playlists'),
-        ],
-      ),
-    ]);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListenableBuilder(
+          listenable: frame,
+          builder: (context, _) {
+            final blink = DateTime.now().millisecondsSinceEpoch % 1000 < 500 || MediaQuery.disableAnimationsOf(context);
+            return Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '> ',
+                    style: Ui.text(color: accent),
+                  ),
+                  TextSpan(
+                    text: 'Pick some music to play',
+                    style: Ui.text(color: Ui.bright),
+                  ),
+                  TextSpan(
+                    text: '_',
+                    style: Ui.text(color: blink ? accent : const Color(0x00000000)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: Ui.ch,
+          runSpacing: 8,
+          children: const [KeyHint('j', 'library'), KeyHint('o', 'open files'), KeyHint('d', 'search online'), KeyHint('u', 'playlists')],
+        ),
+      ],
+    );
   }
 }
 
-/// The upright phone's controls: progress with times, the transport, then the views.
+/// The upright phone's controls: progress with times, the transport, then a tab bar of views.
+/// Solid, so the letters of the art never show through them.
 class _PhoneControls extends StatelessWidget {
   const _PhoneControls(this.app, this.frame);
   final AppController app;
   final Listenable frame;
 
-  static const height = 150.0;
+  static const height = 168.0;
 
   @override
   Widget build(BuildContext context) {
-    final accent = Palette.of(context).accent;
-    final hazy = Palette.of(context).hazy;
-    return Glass(
-      border: Border(top: BorderSide(color: hazy ? Ui.fg.withValues(alpha: 0.18) : Ui.rule)),
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xf2090910),
+        border: Border(top: BorderSide(color: Ui.rule)),
+      ),
       child: ListenableBuilder(
         listenable: frame,
         builder: (context, _) {
@@ -881,70 +966,163 @@ class _PhoneControls extends StatelessWidget {
           final duration = player.duration;
           final playing = player.loaded && !player.paused;
           final repeat = app.settings.repeat;
-          return Column(children: [
-            Row(children: [
-              Txt(clockTime(time), color: Ui.bright, ellipsis: false),
-              SizedBox(width: 1.5 * Ui.ch),
-              Expanded(child: TextProgress(fraction: duration > 0 ? time / duration : 0, onSeek: (at) => player.seek(at * duration))),
-              SizedBox(width: 1.5 * Ui.ch),
-              Txt(clockTime(duration), color: Ui.dim, ellipsis: false),
-            ]),
-            const SizedBox(height: 4),
-            SizedBox(
-              height: 56,
-              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                BarButton(label: 'shuf', on: app.settings.shuffle, narrow: true, onTap: app.toggleShuffle),
-                BarButton(label: '<<', sym: true, onTap: app.previous),
-                _PlayButton(playing: playing, accent: accent, onTap: app.togglePlay),
-                BarButton(label: '>>', sym: true, onTap: app.next),
-                BarButton(label: repeat == 'off' ? 'rep' : 'rep ${repeat == 'one' ? '1' : 'all'}', on: repeat != 'off', narrow: true, onTap: app.cycleRepeat),
-              ]),
-            ),
-            const Spacer(),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              BarButton(label: 'lyrics', on: app.lyricsOpen, narrow: true, onTap: app.toggleLyrics),
-              BarButton(label: 'cinema', on: app.cinema, narrow: true, onTap: app.toggleCinema),
-              BarButton(label: 'ambient', on: app.ambient, narrow: true, onTap: app.toggleAmbient),
-              BarButton(label: 'queue', on: app.queueOpen, narrow: true, onTap: app.toggleQueue),
-              BarButton(label: 'menu', narrow: true, onTap: () => app.menu.isOpen ? app.closePanels() : app.show(app.menu.open)),
-            ]),
-          ]);
+          final any = app.queue.isNotEmpty;
+          // A tab over an open box closes the box and shows its view, rather than switching it off underneath.
+          void go(bool showing, void Function() toggle) {
+            if (app.anyPanelOpen) {
+              app.closePanels();
+              if (showing) return app.changed();
+            }
+            toggle();
+          }
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Row(
+                  children: [
+                    Txt(clockTime(time), color: Ui.bright, ellipsis: false),
+                    SizedBox(width: 1.5 * Ui.ch),
+                    Expanded(
+                      child: TextProgress(fraction: duration > 0 ? time / duration : 0, onSeek: (at) => player.seek(at * duration)),
+                    ),
+                    SizedBox(width: 1.5 * Ui.ch),
+                    Txt(clockTime(duration), color: Ui.fg, ellipsis: false),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  // Shares the width out, so the row fits the narrowest phone.
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: _PhoneKey(label: 'shuffle', on: app.settings.shuffle, onTap: app.toggleShuffle),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 4,
+                        child: _PhoneKey(label: '|<', big: true, enabled: any, onTap: app.previous),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 5,
+                        child: _PhoneKey(label: playing ? '||' : '>', big: true, primary: true, enabled: any, onTap: app.togglePlay),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 4,
+                        child: _PhoneKey(label: '>|', big: true, enabled: any, onTap: app.next),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 5,
+                        child: _PhoneKey(label: repeat == 'off' ? 'repeat' : (repeat == 'one' ? 'rep 1' : 'rep all'), on: repeat != 'off', onTap: app.cycleRepeat),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                height: 46,
+                decoration: const BoxDecoration(
+                  border: Border(top: BorderSide(color: Ui.rule)),
+                ),
+                child: Row(
+                  children: [
+                    _PhoneTab(label: 'lyrics', on: app.lyricsOpen && !app.cinema, onTap: () => go(app.lyricsOpen, app.toggleLyrics)),
+                    _PhoneTab(label: 'queue', on: app.queueOpen, onTap: () => go(app.queueOpen, app.toggleQueue)),
+                    _PhoneTab(label: 'ambient', on: app.ambient, onTap: () => go(app.ambient, app.toggleAmbient)),
+                    _PhoneTab(label: 'menu', on: app.anyPanelOpen, onTap: () => app.anyPanelOpen ? app.closePanels() : app.show(app.menu.open)),
+                  ],
+                ),
+              ),
+            ],
+          );
         },
       ),
     );
   }
 }
 
-/// The big play button: what a press does, as phones show it.
-class _PlayButton extends StatefulWidget {
-  const _PlayButton({required this.playing, required this.accent, required this.onTap});
-  final bool playing;
-  final Color accent;
+/// A transport button on the phone: a bordered box a thumb can find; the play button is filled.
+class _PhoneKey extends StatefulWidget {
+  const _PhoneKey({required this.label, required this.onTap, this.on = false, this.big = false, this.primary = false, this.enabled = true});
+  final String label;
   final VoidCallback onTap;
+  final bool on;
+  final bool big;
+  final bool primary;
+
+  /// Off while there is nothing to play: drawn faint, and a tap does nothing.
+  final bool enabled;
 
   @override
-  State<_PlayButton> createState() => _PlayButtonState();
+  State<_PhoneKey> createState() => _PhoneKeyState();
 }
 
-class _PlayButtonState extends State<_PlayButton> {
+class _PhoneKeyState extends State<_PhoneKey> {
   bool _pressed = false;
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
+  Widget build(BuildContext context) {
+    final accent = Palette.of(context).accent;
+    final filled = _pressed || widget.primary;
+    final fill = _pressed ? (widget.primary ? Ui.bright : accent) : (widget.primary ? accent : null);
+    final text = filled ? Ui.bg : (widget.on ? accent : Ui.bright);
+    if (!widget.enabled) {
+      return Container(
+        height: widget.primary ? 54 : 46,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(border: Border.all(color: Ui.rule)),
+        child: Txt(widget.label, color: Ui.rule, size: widget.big ? 18 : Ui.fontPx, height: widget.big ? 24 : null, ellipsis: false),
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: Container(
+        height: widget.primary ? 54 : 46,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: fill ?? (widget.on ? accent.withValues(alpha: 0.16) : Ui.hover),
+          border: Border.all(color: widget.on || filled ? accent : Ui.dim.withValues(alpha: 0.5)),
+        ),
+        child: Txt(widget.label, color: text, size: widget.big ? 18 : Ui.fontPx, height: widget.big ? 24 : null, ellipsis: false),
+      ),
+    );
+  }
+}
+
+/// One tab of the phone's view bar: equal width, lit with an accent line when it is showing.
+class _PhoneTab extends StatelessWidget {
+  const _PhoneTab({required this.label, required this.on, required this.onTap});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Palette.of(context).accent;
+    return Expanded(
+      child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
+        onTap: onTap,
         child: Container(
-          width: 64,
-          height: 48,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: _pressed ? widget.accent : widget.accent.withValues(alpha: 0.14),
-            border: Border.all(color: widget.accent),
+            color: on ? accent.withValues(alpha: 0.12) : null,
+            border: Border(top: BorderSide(color: on ? accent : const Color(0x00000000), width: 2)),
           ),
-          child: Txt(widget.playing ? '||' : '>', color: _pressed ? Ui.bg : widget.accent, size: 20, height: 28, ellipsis: false),
+          child: Txt(label, color: on ? accent : Ui.fg, ellipsis: false),
         ),
-      );
+      ),
+    );
+  }
 }
