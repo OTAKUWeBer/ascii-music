@@ -54,6 +54,8 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
   void initState() {
     super.initState();
     _ticker = createTicker(_tick)..start();
+    // Buttons that stand for a key (the hints, on touch screens) press it through here.
+    KeyRelay.handler = app.handleKey;
     _lifecycle = AppLifecycleListener(onPause: app.persist, onDetach: app.persist, onHide: app.persist);
     if (isDesktop) {
       windowManager.addListener(this);
@@ -94,6 +96,29 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
     // (A text field has the focus whenever the root does not.)
     final typing = FocusManager.instance.primaryFocus != app.rootFocus;
     return typing ? KeyEventResult.ignored : KeyEventResult.handled;
+  }
+
+  /// On touch screens the art is the big control: double tap plays or pauses, a sideways swipe
+  /// changes track, up opens the queue, down the lyrics, a long press the menu.
+  Widget _artGestures(Widget child) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: Ui.touch ? app.togglePlay : (isDesktop ? app.toggleMini : null),
+        onTap: Ui.touch ? app.pointerMoved : null,
+        onLongPress: Ui.touch ? () => app.show(app.menu.open) : null,
+        onHorizontalDragEnd: Ui.touch ? (details) => _swipe(details.primaryVelocity ?? 0, horizontal: true) : null,
+        onVerticalDragEnd: Ui.touch ? (details) => _swipe(details.primaryVelocity ?? 0, horizontal: false) : null,
+        child: child,
+      );
+
+  void _swipe(double velocity, {required bool horizontal}) {
+    if (velocity.abs() < 250) return;
+    if (horizontal) {
+      velocity < 0 ? app.next() : app.previous();
+    } else if (velocity < 0) {
+      app.toggleQueue(true);
+    } else {
+      app.toggleLyrics(true);
+    }
   }
 
   /// Android's back gesture closes what is open, then leaves.
@@ -167,13 +192,18 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
   }
 
   Widget _layout(BuildContext context, Size size) {
+    // A phone held upright gets a player of its own; cinema, ambient and landscape use the grid layout.
+    if (Ui.touch && !app.ambient && !app.cinema && !app.mini && size.height > size.width * 1.25) return _phone(size);
     final hazy = app.settings.look == 'hazy';
     final cinema = app.cinema;
     final ambient = app.ambient;
     final mini = app.mini;
-    final barH = mini ? Ui.miniBarH : Ui.barH;
+    // An upright phone keeps its own controls in cinema and ambient too.
+    final phone = Ui.touch && size.height > size.width * 1.25;
+    final barH = phone ? _PhoneControls.height : (mini ? Ui.miniBarH : Ui.barH);
     final full = ambient || cinema;
-    const top = Ui.titleH;
+    // A phone or tablet has no window to name or move: no title bar.
+    final top = Ui.touch ? 0.0 : Ui.titleH;
     final children = <Widget>[];
 
     // The cover's own colours, blurred past recognition and dimmed; it lifts a little on each beat.
@@ -197,9 +227,8 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
       rect: artRect,
       child: Listener(
         onPointerSignal: (event) => wheelVolume(event, app),
-        child: GestureDetector(
-          onDoubleTap: isDesktop ? app.toggleMini : null,
-          child: Container(
+        child: _artGestures(
+          Container(
             foregroundDecoration: cinema ? BoxDecoration(border: Border.all(color: Ui.rule)) : null,
             child: Stack(fit: StackFit.expand, children: [
               _Art(app),
@@ -275,7 +304,7 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
     }
 
     // The title bar.
-    children.add(Positioned(left: 0, right: 0, top: 0, height: top, child: _TitleBar(app)));
+    if (!Ui.touch) children.add(Positioned(left: 0, right: 0, top: 0, height: top, child: _TitleBar(app)));
 
     // Whatever panel is open, over everything but the bar.
     final panel = _panel();
@@ -290,17 +319,20 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
     }
 
     // The bar; in ambient mode and cinema view it slides away until the pointer moves.
-    final bar = Listener(onPointerSignal: (event) => wheelVolume(event, app), child: Bar(app: app, frame: _frame));
+    final bar = phone ? _PhoneControls(app, _frame) : Listener(onPointerSignal: (event) => wheelVolume(event, app), child: Bar(app: app, frame: _frame));
     children.add(Positioned(
       left: 0,
       right: 0,
       bottom: 0,
       height: barH,
       child: full
-          ? AnimatedSlide(
-              offset: app.peek || isMobile ? Offset.zero : const Offset(0, 1),
-              duration: const Duration(milliseconds: 250),
-              child: bar,
+          ? ClipRect(
+              child: AnimatedSlide(
+                // Touch screens keep the controls up, except in ambient mode, where a tap shows them.
+                offset: app.peek || (Ui.touch && !ambient) ? Offset.zero : const Offset(0, 1),
+                duration: const Duration(milliseconds: 250),
+                child: bar,
+              ),
             )
           : bar,
     ));
@@ -321,6 +353,62 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
       ));
     }
 
+    return Stack(clipBehavior: Clip.hardEdge, children: children);
+  }
+
+  /// The upright phone: the cover as a square on top, what is playing under it, the controls at the
+  /// bottom within reach of a thumb. Lyrics, the queue and the boxes open over all but the controls.
+  Widget _phone(Size size) {
+    const pad = 16.0;
+    const controlsH = _PhoneControls.height;
+    final children = <Widget>[Positioned.fill(child: _Backdrop(app, _frame))];
+    final side = math.max(1.0, math.min(size.width - 2 * pad, (size.height - controlsH) * 0.62));
+    final art = Rect.fromLTWH((size.width - side) / 2, pad, side, side);
+
+    if (app.lyricsOpen) {
+      children.add(Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: controlsH,
+        child: _artGestures(LyricsView(
+          lyrics: app.lyrics,
+          version: app.lyricsVersion,
+          emptyMessage: app.lyricsMissing,
+          time: () => app.player.time + app.settings.lyricOffset,
+          kick: () => app.view.kick,
+          onSeek: (seconds) => app.player.seek(seconds - app.settings.lyricOffset),
+          style: LyricsStyle.cinemaNarrow,
+        )),
+      ));
+    } else {
+      children.add(Positioned.fromRect(rect: art, child: _artGestures(_Art(app))));
+      children.add(Positioned(
+        left: pad,
+        right: pad,
+        top: art.bottom + 14,
+        bottom: controlsH,
+        child: app.showEmpty ? _PhoneEmpty(_frame) : _PhoneInfo(app, _frame),
+      ));
+    }
+    if (app.queueOpen) {
+      children.add(Positioned(left: 0, right: 0, top: 0, bottom: controlsH, child: QueuePanel(app)));
+    }
+    children.add(Positioned(left: 0, right: 0, bottom: 0, height: controlsH, child: _PhoneControls(app, _frame)));
+    final panel = _panel();
+    if (panel != null) children.add(Positioned.fill(child: OverlayArea(onClose: app.closePanels, child: panel)));
+    if (app.toastText.isNotEmpty) {
+      children.add(Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: Container(
+          color: Palette.of(context).accent,
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: pad),
+          child: Txt(app.toastText, color: Ui.bg, ellipsis: false, align: TextAlign.center),
+        ),
+      ));
+    }
     return Stack(clipBehavior: Clip.hardEdge, children: children);
   }
 
@@ -627,7 +715,9 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Palette.of(context).accent;
-    final hints = [('f', 'open a folder'), ('d', 'search online'), ('j', 'library'), ('tab', 'menu'), ('?', 'shortcuts')];
+    final hints = Ui.touch
+        ? [('o', 'open files'), ('d', 'search online'), ('j', 'library'), ('tab', 'menu'), ('?', 'gestures')]
+        : [('f', 'open a folder'), ('d', 'search online'), ('j', 'library'), ('tab', 'menu'), ('?', 'shortcuts')];
     return Glass(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: math.min(width * 0.8, 72 * Ui.ch)),
@@ -641,16 +731,24 @@ class _Empty extends StatelessWidget {
                 return Text.rich(
                   TextSpan(children: [
                     TextSpan(text: '> ', style: Ui.text(color: accent)),
-                    TextSpan(text: 'Drop audio files here, or press ', style: Ui.text()),
-                    TextSpan(text: 'o', style: Ui.text(color: Ui.bright)),
-                    TextSpan(text: ' to open them', style: Ui.text()),
+                    if (Ui.touch)
+                      TextSpan(text: 'Pick some music to play', style: Ui.text())
+                    else ...[
+                      TextSpan(text: 'Drop audio files here, or press ', style: Ui.text()),
+                      TextSpan(text: 'o', style: Ui.text(color: Ui.bright)),
+                      TextSpan(text: ' to open them', style: Ui.text()),
+                    ],
                     TextSpan(text: '_', style: Ui.text(color: blink ? accent : const Color(0x00000000))),
                   ]),
                 );
               },
             ),
             const SizedBox(height: 9),
-            Wrap(spacing: 2 * Ui.ch, children: [for (final (key, what) in hints) KeyHint(key, what)]),
+            Wrap(
+              spacing: Ui.touch ? Ui.ch : 2 * Ui.ch,
+              runSpacing: Ui.touch ? 6 : 0,
+              children: [for (final (key, what) in hints) KeyHint(key, what)],
+            ),
           ]),
         ),
       ),
@@ -686,4 +784,167 @@ class _CineInfo extends StatelessWidget {
       Txt(app.artistLine, color: Ui.dim, align: TextAlign.center),
     ]);
   }
+}
+
+/// Under the cover on an upright phone: title, artist, and the lyric lines being sung.
+class _PhoneInfo extends StatelessWidget {
+  const _PhoneInfo(this.app, this.frame);
+  final AppController app;
+  final Listenable frame;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: frame,
+      builder: (context, _) {
+        final lyrics = app.lyrics;
+        var prev = '';
+        var now = '';
+        if (lyrics.synced && app.settings.showInfo) {
+          final at = lineAt(lyrics.lines, (line) => line.time, app.player.time + app.settings.lyricOffset);
+          if (at > 0) prev = lyrics.lines[at - 1].text;
+          if (at >= 0) now = lyrics.lines[at].text;
+        }
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Txt(app.trackTitle, color: Ui.bright, size: 17, height: 26, align: TextAlign.center),
+          if (app.artistLine.isNotEmpty) Txt(app.artistLine, color: Ui.fg, align: TextAlign.center),
+          const SizedBox(height: 16),
+          if (prev.isNotEmpty) Txt(prev, color: Ui.fg.withValues(alpha: 0.6), align: TextAlign.center),
+          if (now.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Txt(now, color: Palette.of(context).accent, size: 14, ellipsis: false, align: TextAlign.center),
+          ],
+        ]);
+      },
+    );
+  }
+}
+
+/// Under the wordmark on an upright phone with nothing loaded: where music comes from.
+class _PhoneEmpty extends StatelessWidget {
+  const _PhoneEmpty(this.frame);
+  final Listenable frame;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Palette.of(context).accent;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      ListenableBuilder(
+        listenable: frame,
+        builder: (context, _) {
+          final blink = DateTime.now().millisecondsSinceEpoch % 1000 < 500 || MediaQuery.disableAnimationsOf(context);
+          return Text.rich(
+            TextSpan(children: [
+              TextSpan(text: '> ', style: Ui.text(color: accent)),
+              TextSpan(text: 'Pick some music to play', style: Ui.text(color: Ui.bright)),
+              TextSpan(text: '_', style: Ui.text(color: blink ? accent : const Color(0x00000000))),
+            ]),
+          );
+        },
+      ),
+      const SizedBox(height: 14),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: Ui.ch,
+        runSpacing: 8,
+        children: const [
+          KeyHint('j', 'library'),
+          KeyHint('o', 'open files'),
+          KeyHint('d', 'search online'),
+          KeyHint('u', 'playlists'),
+        ],
+      ),
+    ]);
+  }
+}
+
+/// The upright phone's controls: progress with times, the transport, then the views.
+class _PhoneControls extends StatelessWidget {
+  const _PhoneControls(this.app, this.frame);
+  final AppController app;
+  final Listenable frame;
+
+  static const height = 150.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Palette.of(context).accent;
+    final hazy = Palette.of(context).hazy;
+    return Glass(
+      border: Border(top: BorderSide(color: hazy ? Ui.fg.withValues(alpha: 0.18) : Ui.rule)),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      child: ListenableBuilder(
+        listenable: frame,
+        builder: (context, _) {
+          final player = app.player;
+          final time = player.time;
+          final duration = player.duration;
+          final playing = player.loaded && !player.paused;
+          final repeat = app.settings.repeat;
+          return Column(children: [
+            Row(children: [
+              Txt(clockTime(time), color: Ui.bright, ellipsis: false),
+              SizedBox(width: 1.5 * Ui.ch),
+              Expanded(child: TextProgress(fraction: duration > 0 ? time / duration : 0, onSeek: (at) => player.seek(at * duration))),
+              SizedBox(width: 1.5 * Ui.ch),
+              Txt(clockTime(duration), color: Ui.dim, ellipsis: false),
+            ]),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 56,
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                BarButton(label: 'shuf', on: app.settings.shuffle, narrow: true, onTap: app.toggleShuffle),
+                BarButton(label: '<<', sym: true, onTap: app.previous),
+                _PlayButton(playing: playing, accent: accent, onTap: app.togglePlay),
+                BarButton(label: '>>', sym: true, onTap: app.next),
+                BarButton(label: repeat == 'off' ? 'rep' : 'rep ${repeat == 'one' ? '1' : 'all'}', on: repeat != 'off', narrow: true, onTap: app.cycleRepeat),
+              ]),
+            ),
+            const Spacer(),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              BarButton(label: 'lyrics', on: app.lyricsOpen, narrow: true, onTap: app.toggleLyrics),
+              BarButton(label: 'cinema', on: app.cinema, narrow: true, onTap: app.toggleCinema),
+              BarButton(label: 'ambient', on: app.ambient, narrow: true, onTap: app.toggleAmbient),
+              BarButton(label: 'queue', on: app.queueOpen, narrow: true, onTap: app.toggleQueue),
+              BarButton(label: 'menu', narrow: true, onTap: () => app.menu.isOpen ? app.closePanels() : app.show(app.menu.open)),
+            ]),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+/// The big play button: what a press does, as phones show it.
+class _PlayButton extends StatefulWidget {
+  const _PlayButton({required this.playing, required this.accent, required this.onTap});
+  final bool playing;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  State<_PlayButton> createState() => _PlayButtonState();
+}
+
+class _PlayButtonState extends State<_PlayButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: Container(
+          width: 64,
+          height: 48,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _pressed ? widget.accent : widget.accent.withValues(alpha: 0.14),
+            border: Border.all(color: widget.accent),
+          ),
+          child: Txt(widget.playing ? '||' : '>', color: _pressed ? Ui.bg : widget.accent, size: 20, height: 28, ellipsis: false),
+        ),
+      );
 }

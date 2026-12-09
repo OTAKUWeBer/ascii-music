@@ -4,7 +4,6 @@ import 'package:flutter/widgets.dart';
 
 import '../app/controller.dart';
 import '../core/models.dart';
-import '../services/paths.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -20,7 +19,7 @@ class QueuePanel extends StatelessWidget {
     final shownIndexes = [for (var n = 0; n < queue.length; n++) if (app.matches(queue[n])) n];
     final count = app.filter.isNotEmpty ? '${shownIndexes.length} of ${queue.length}' : '${queue.length}';
     final empty = queue.isEmpty
-        ? 'The queue is empty. Press o to add files, or drop them on the window.'
+        ? (Ui.touch ? 'The queue is empty. Open files, or play an album from the library.' : 'The queue is empty. Press o to add files, or drop them on the window.')
         : shownIndexes.isEmpty
             ? 'No track matches that search.'
             : '';
@@ -175,9 +174,25 @@ class _QueueRowState extends State<_QueueRow> {
       builder: (context, _, _) => interactive,
     );
 
-    // A touch drag scrolls the list, so on phones a long press picks a row up.
-    return isMobile
-        ? LongPressDraggable<QueueItem>(data: item, feedback: feedback, childWhenDragging: Opacity(opacity: 0.4, child: target), child: target)
-        : Draggable<QueueItem>(data: item, feedback: feedback, childWhenDragging: Opacity(opacity: 0.4, child: target), child: target);
+    // A touch drag scrolls the list, so on touch screens a long press picks a row up to move it,
+    // and a swipe to the left takes it out of the queue.
+    if (!Ui.touch) {
+      return Draggable<QueueItem>(data: item, feedback: feedback, childWhenDragging: Opacity(opacity: 0.4, child: target), child: target);
+    }
+    return Dismissible(
+      key: ObjectKey(item),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        color: palette.tint,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: Ui.pad),
+        child: const Txt('remove', color: Ui.bright, ellipsis: false),
+      ),
+      onDismissed: (_) {
+        final at = app.queue.indexOf(item);
+        if (at >= 0) app.removeAt(at);
+      },
+      child: LongPressDraggable<QueueItem>(data: item, feedback: feedback, childWhenDragging: Opacity(opacity: 0.4, child: target), child: target),
+    );
   }
 }

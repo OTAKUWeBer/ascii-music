@@ -139,8 +139,9 @@ class MenuBox extends StatelessWidget {
               SizedBox(width: Ui.ch),
               Txt(value, color: value == 'off' ? Ui.dim : palette.accent, ellipsis: false),
               SizedBox(width: Ui.ch),
+              // On touch screens there are no keys to show, and the steppers get room for a thumb.
               SizedBox(
-                width: 4 * Ui.ch,
+                width: Ui.touch ? (item.stepper ? 9 * Ui.ch : 0) : 4 * Ui.ch,
                 child: item.stepper
                     ? Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                         for (final dir in [-1, 1])
@@ -152,7 +153,9 @@ class MenuBox extends StatelessWidget {
                             },
                           ),
                       ])
-                    : Txt(item.key == null ? '' : (item.key == ' ' ? 'space' : item.key!), color: Ui.dim, align: TextAlign.right),
+                    : Ui.touch
+                        ? null
+                        : Txt(item.key == null ? '' : (item.key == ' ' ? 'space' : item.key!), color: Ui.dim, align: TextAlign.right),
               ),
             ]),
           ),
@@ -166,7 +169,7 @@ class MenuBox extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
         ),
       ),
-      const Hints([('↑↓', 'move'), ('enter', 'select'), ('←→', 'change'), ('esc', 'close')]),
+      Hints(Ui.touch ? const [('esc', 'close')] : const [('↑↓', 'move'), ('enter', 'select'), ('←→', 'change'), ('esc', 'close')]),
     ]);
   }
 }
@@ -193,8 +196,10 @@ class _StepButtonState extends State<_StepButton> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
-          width: 2 * Ui.ch,
-          color: _hovered ? accent : null,
+          width: Ui.touch ? 4 * Ui.ch : 2 * Ui.ch,
+          height: Ui.touch ? 26 : null,
+          margin: Ui.touch ? EdgeInsets.only(left: Ui.ch / 2) : null,
+          decoration: BoxDecoration(color: _hovered ? accent : null, border: Ui.touch ? Border.all(color: Ui.rule) : null),
           alignment: Alignment.center,
           child: Txt(widget.label, color: _hovered ? Ui.bg : Ui.fg, ellipsis: false),
         ),

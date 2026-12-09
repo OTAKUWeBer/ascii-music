@@ -67,7 +67,7 @@ class AboutBox extends StatelessWidget {
     final note = state.note.isNotEmpty
         ? state.note
         : state.phase == UpdatePhase.available
-            ? 'Press o to open the release page and download it.'
+            ? (Ui.touch ? 'Tap open release page to download it.' : 'Press o to open the release page and download it.')
             : '';
 
     final mark = Text.rich(

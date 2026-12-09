@@ -1,5 +1,6 @@
 package media.vertixx.ascii_music
 
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 
-class MainActivity : FlutterActivity()
+// AudioServiceActivity keeps one Flutter engine for the app and its background playback.
+class MainActivity : AudioServiceActivity()

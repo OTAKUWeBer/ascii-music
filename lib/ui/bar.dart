@@ -97,7 +97,7 @@ class _BarButtonState extends State<BarButton> {
                 ? Ui.bright
                 : (widget.sym ? Ui.fg : Ui.dim);
     final keyLit = widget.on || _pressed;
-    final pad = widget.sym ? Ui.ch : Ui.ch / 2;
+    final pad = widget.sym ? (Ui.touch ? 1.75 * Ui.ch : Ui.ch) : (Ui.touch ? Ui.ch : Ui.ch / 2);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -109,7 +109,8 @@ class _BarButtonState extends State<BarButton> {
         onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
         child: Container(
-          height: Ui.row,
+          height: Ui.touch ? Ui.buttonRow : Ui.row,
+          alignment: Alignment.center,
           padding: EdgeInsets.only(left: showKey ? 0 : pad, right: pad),
           color: inverted ? accent : (_hovered ? Ui.hover : null),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -182,7 +183,8 @@ class Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     // The window's own border takes a pixel or two; breakpoints follow the window's size, as CSS did.
     final width = MediaQuery.sizeOf(context).width + 4;
-    final narrow = width < 640;
+    final touch = Ui.touch;
+    final narrow = width < 640 || touch;
     final hazy = Palette.of(context).hazy;
     return ListenableBuilder(
       listenable: frame,
@@ -226,13 +228,19 @@ class Bar extends StatelessWidget {
                   TextSpan(text: clockTime(time), style: Ui.text(color: Ui.bright)),
                   TextSpan(text: ' / ${clockTime(duration)}', style: Ui.text(color: Ui.dim)),
                 ])),
-                SizedBox(width: 2 * Ui.ch),
-                const Txt('vol', color: Ui.dim),
-                if (!narrow) ...[SizedBox(width: Ui.ch), _VolumeBar(app)],
-                SizedBox(width: Ui.ch),
-                Txt(player.muted ? 'mute' : '${(player.volume * 100).round()}%'.padLeft(4), color: Ui.bright),
+                // Phones have volume keys of their own.
+                if (!touch) ...[
+                  SizedBox(width: 2 * Ui.ch),
+                  const Txt('vol', color: Ui.dim),
+                  if (!narrow) ...[SizedBox(width: Ui.ch), _VolumeBar(app)],
+                  SizedBox(width: Ui.ch),
+                  Txt(player.muted ? 'mute' : '${(player.volume * 100).round()}%'.padLeft(4), color: Ui.bright),
+                ],
               ]),
             ),
+            if (touch)
+              SizedBox(height: Ui.buttonRow, child: _touchButtons(width, transport))
+            else
             SizedBox(
               height: Ui.barRow,
               child: ClipRect(
@@ -279,6 +287,31 @@ class Bar extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+extension on Bar {
+  /// The touch screen's button row: big transport buttons, then the views, as many as fit.
+  Widget _touchButtons(double width, List<Widget> transport) {
+    final room = width / Ui.ch;
+    final repeat = app.settings.repeat;
+    final views = [
+      BarButton(label: 'lyr', on: app.lyricsOpen, narrow: true, onTap: app.toggleLyrics),
+      BarButton(label: 'cin', on: app.cinema, narrow: true, onTap: app.toggleCinema),
+      if (room >= 52) BarButton(label: 'amb', on: app.ambient, narrow: true, onTap: app.toggleAmbient),
+      BarButton(label: 'que', on: app.queueOpen, narrow: true, onTap: app.toggleQueue),
+      BarButton(label: 'menu', narrow: true, onTap: () => app.menu.isOpen ? app.closePanels() : app.show(app.menu.open)),
+    ];
+    final modes = [
+      BarButton(label: 'shuf', on: app.settings.shuffle, narrow: true, onTap: app.toggleShuffle),
+      BarButton(label: repeat == 'off' ? 'rep' : 'rep ${repeat == 'one' ? '1' : 'all'}', on: repeat != 'off', narrow: true, onTap: app.cycleRepeat),
+    ];
+    return Row(children: [
+      ...transport,
+      const Spacer(),
+      if (room >= 60) ...[...modes, SizedBox(width: Ui.ch)],
+      ...views,
+    ]);
   }
 }
 

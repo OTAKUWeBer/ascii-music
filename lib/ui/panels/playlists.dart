@@ -109,6 +109,11 @@ class Playlists extends PanelModel {
     app.toast('playlist $name');
   }
 
+  /// Selects a row without acting on it (a long press on touch screens), for the actions below.
+  void pick(int n) {
+    _select(n);
+  }
+
   void tap(int n) {
     selected = n;
     load(false);
@@ -298,13 +303,20 @@ class PlaylistsBox extends StatelessWidget {
               if (names.isEmpty)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: 2 * Ui.ch),
-                  child: const Txt('No playlists yet. Press s to save the current queue, or i to import an .m3u file.', color: Ui.dim, ellipsis: false),
+                  child: Txt(
+                    Ui.touch
+                        ? 'No playlists yet. Save the current queue, or import an .m3u file, with the buttons below.'
+                        : 'No playlists yet. Press s to save the current queue, or i to import an .m3u file.',
+                    color: Ui.dim,
+                    ellipsis: false,
+                  ),
                 ),
               for (var n = 0; n < names.length; n++)
                 Hover(
                   key: panel.rowKey(n),
                   selected: n == panel.selected,
                   onTap: () => panel.tap(n),
+                  onLongPress: () => panel.pick(n),
                   padding: EdgeInsets.symmetric(horizontal: 2 * Ui.ch),
                   child: Row(children: [
                     Txt('${n + 1}'.padLeft(2, '0'), color: Ui.dim, ellipsis: false),

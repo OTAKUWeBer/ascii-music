@@ -55,6 +55,36 @@ const _sections = <(String, List<(String, String)>)>[
   ]),
 ];
 
+/// The touch screen's version: what fingers do, and where the rest lives.
+const _touchSections = <(String, List<(String, String)>)>[
+  ('on the art', [
+    ('double tap', 'play or pause'),
+    ('swipe left', 'next track'),
+    ('swipe right', 'previous track'),
+    ('swipe up', 'queue'),
+    ('swipe down', 'lyrics view'),
+    ('hold', 'menu'),
+  ]),
+  ('the bar', [
+    ('<<  >>', 'previous, next track'),
+    ('||', 'play or pause'),
+    ('lyr  cin', 'lyrics view, cinema view'),
+    ('amb', 'ambient mode'),
+    ('que', 'the queue'),
+    ('menu', 'everything else: files, library, playlists, online search, equalizer, settings'),
+  ]),
+  ('lists', [
+    ('tap', 'play or open a row'),
+    ('hold', 'select a row, for the buttons below it'),
+    ('swipe left', 'remove a track from the queue'),
+    ('hold, drag', 'move a track in the queue'),
+  ]),
+  ('anywhere', [
+    ('back', 'close what is open, one step at a time'),
+    ('tap outside', 'close a box'),
+  ]),
+];
+
 /// Every shortcut, in sections that flow into two columns when the window is wide enough.
 class HelpPanel extends PanelModel {
   HelpPanel(this.app);
@@ -86,9 +116,10 @@ class HelpBox extends StatelessWidget {
             Padding(
               padding: EdgeInsets.only(left: 4 * Ui.ch, right: 2 * Ui.ch),
               child: Row(children: [
-                SizedBox(width: 10 * Ui.ch, child: Txt(keys, color: Ui.bright)),
+                SizedBox(width: (Ui.touch ? 12 : 10) * Ui.ch, child: Txt(keys, color: Ui.bright)),
                 SizedBox(width: Ui.ch),
-                Expanded(child: Txt(what)),
+                // Touch descriptions are longer and may wrap; the shortcut list is kept to one line each.
+                Expanded(child: Txt(what, ellipsis: !Ui.touch)),
               ]),
             ),
         ]),
@@ -96,14 +127,15 @@ class HelpBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BoxFrame(title: 'shortcuts', widthCh: 88, children: [
+    final sections = Ui.touch ? _touchSections : _sections;
+    return BoxFrame(title: Ui.touch ? 'gestures' : 'shortcuts', widthCh: 88, children: [
       Flexible(
         child: LayoutBuilder(builder: (context, constraints) {
           final twoColumns = constraints.maxWidth >= 84 * Ui.ch;
           Widget body;
           if (twoColumns) {
             // Split where the two halves come out closest to even, like CSS columns do.
-            final heights = [for (final (_, rows) in _sections) rows.length + 2];
+            final heights = [for (final (_, rows) in sections) rows.length + 2];
             final total = heights.fold(0, (a, b) => a + b);
             var split = 1;
             var best = 1 << 30;
@@ -118,18 +150,18 @@ class HelpBox extends StatelessWidget {
             }
             body = IntrinsicHeight(
               child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Expanded(child: Column(children: [for (final section in _sections.take(split)) _section(section)])),
+                Expanded(child: Column(children: [for (final section in sections.take(split)) _section(section)])),
                 Container(width: 1, color: Ui.rule),
-                Expanded(child: Column(children: [for (final section in _sections.skip(split)) _section(section)])),
+                Expanded(child: Column(children: [for (final section in sections.skip(split)) _section(section)])),
               ]),
             );
           } else {
-            body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final section in _sections) _section(section)]);
+            body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final section in sections) _section(section)]);
           }
           return SingleChildScrollView(controller: help.scroll, padding: const EdgeInsets.only(top: 9, bottom: 6), child: body);
         }),
       ),
-      const Hints([('↑↓', 'scroll'), ('', 'any other key closes')]),
+      Hints(Ui.touch ? const [('esc', 'close')] : const [('↑↓', 'scroll'), ('', 'any other key closes')]),
     ]);
   }
 }

@@ -24,6 +24,7 @@ import '../services/recorder.dart';
 import '../services/tools.dart' as tools;
 import '../services/updater.dart' as updater;
 import '../ui/keys.dart';
+import '../ui/theme.dart' show Ui;
 import '../ui/panels/about.dart';
 import '../ui/panels/equalizer.dart';
 import '../ui/panels/help.dart';
@@ -233,7 +234,7 @@ class AppController extends ChangeNotifier {
     }
     // Mini mode is always on top; re-read the window's state once it has switched.
     unawaited(window.setMini(mini).then((_) => applySettings()));
-    if (mini) toast('mini mode, press i to exit');
+    if (mini) toast('mini mode, ${_exitHint('i')}');
     notifyListeners();
   }
 
@@ -263,13 +264,17 @@ class AppController extends ChangeNotifier {
       if (mini) toggleMini();
       toggleQueue(false);
       closePanels();
-      toast('ambient mode, press b to exit');
+      toast('ambient mode, ${_exitHint('b', 'amb')}');
     }
     applyGlow();
     notifyListeners();
   }
 
   /// In ambient mode and cinema view the bar stays out of the way until the pointer moves.
+  /// How to leave a mode: its key, or on touch screens its button (or the back gesture).
+  String _exitHint(String key, [String button = '']) =>
+      Ui.touch ? (button.isEmpty ? 'go back to exit' : 'tap $button again to exit') : 'press $key to exit';
+
   void pointerMoved() {
     if (!ambient && !cinema) return;
     _peekTimer?.cancel();
@@ -318,7 +323,7 @@ class AppController extends ChangeNotifier {
     }
     toggleLyrics(cinema);
     applyGlow();
-    if (cinema) toast('cinema view, press k to exit');
+    if (cinema) toast('cinema view, ${_exitHint('k', 'cin')}');
     notifyListeners();
   }
 
@@ -504,7 +509,8 @@ class AppController extends ChangeNotifier {
 
   // ---------- folders: where music is played from, where fetched tracks are saved ----------
 
-  Future<bool> _storageAccess() async {
+  /// Asks for leave to read the phone's music, where the system wants that asked. True when allowed.
+  Future<bool> storageAccess() async {
     if (!Platform.isAndroid) return true;
     final audio = await Permission.audio.request();
     if (audio.isGranted) return true;
@@ -513,7 +519,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<String?> _pickFolder(String title, String initial) async {
-    await _storageAccess();
+    await storageAccess();
     return dialogs.pickFolder(title, initial);
   }
 
@@ -577,7 +583,11 @@ class AppController extends ChangeNotifier {
 
   // ---------- playback ----------
 
+  /// What is playing, as the phone's media controls show it: tags and cover of the current track.
+  TrackInfo? nowPlaying;
+
   Future<void> _showArt(TrackInfo info) async {
+    nowPlaying = info;
     ui.Image? next;
     if (info.cover != null) next = await decodeImage(info.cover!.bytes);
     if (next != null) {
@@ -967,7 +977,7 @@ class AppController extends ChangeNotifier {
   // ---------- menus ----------
 
   Future<void> openFiles() async {
-    await _storageAccess();
+    await storageAccess();
     final mobile = Platform.isIOS || Platform.isAndroid;
     final paths = await dialogs.pickFilePaths(
       title: 'Open music',
@@ -1023,17 +1033,17 @@ class AppController extends ChangeNotifier {
         MenuItem(label: 'lyrics view', key: 'y', run: (_) => toggleLyrics(), close: true),
         MenuItem(label: 'cinema view', key: 'k', run: (_) => toggleCinema(), close: true),
         MenuItem(label: 'ambient mode', key: 'b', run: (_) => toggleAmbient(), close: true),
-        MenuItem(label: 'mini mode', key: 'i', run: (_) => toggleMini(), close: true),
+        if (isDesktop) MenuItem(label: 'mini mode', key: 'i', run: (_) => toggleMini(), close: true),
       ]),
       MenuSection('export', [
         MenuItem(label: 'save art as png…', key: 'e', run: (_) => unawaited(exportPng()), close: true),
         MenuItem(label: 'copy art as text', key: 'c', run: (_) => unawaited(copyText()), close: true),
-        MenuItem(label: 'record a clip', key: '.', value: () => '${settings.clipSeconds}s', run: (_) => unawaited(toggleRecord()), close: true),
+        if (isDesktop) MenuItem(label: 'record a clip', key: '.', value: () => '${settings.clipSeconds}s', run: (_) => unawaited(toggleRecord()), close: true),
       ]),
       MenuSection('app', [
         MenuItem(label: 'settings…', key: ',', run: (_) => show(settingsMenu.open), close: true),
         MenuItem(label: 'setup guide…', run: (_) => openTour(), close: true),
-        MenuItem(label: 'keyboard shortcuts', key: '?', run: (_) => show(help.open), close: true),
+        MenuItem(label: Ui.touch ? 'gestures' : 'keyboard shortcuts', key: '?', run: (_) => show(help.open), close: true),
         MenuItem(label: 'about…', run: (_) => show(about.open), close: true),
       ]),
     ]);

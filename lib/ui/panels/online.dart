@@ -133,6 +133,11 @@ class OnlinePanel extends PanelModel {
     _status(failed > 0 ? 'Done. $failed of ${tracks.length} could not be fetched.' : 'Done. ${tracks.length} tracks added to the queue.');
   }
 
+  /// Selects a row without acting on it (a long press on touch screens), for the actions below.
+  void pick(int n) {
+    _select(n);
+  }
+
   void tap(int n) {
     _select(n);
     unawaited(get());
@@ -191,6 +196,7 @@ class OnlineBox extends StatelessWidget {
                     key: panel.rowKey(n),
                     selected: selected,
                     onTap: () => panel.tap(n),
+                  onLongPress: () => panel.pick(n),
                     padding: EdgeInsets.symmetric(horizontal: 2 * Ui.ch),
                     child: Row(children: [
                       Txt('${n + 1}'.padLeft(2, '0'), color: Ui.dim, ellipsis: false),
