@@ -158,7 +158,7 @@ class Playlists extends PanelModel {
         final track = list.tracks[n];
         _status('Getting ${n + 1} of ${list.tracks.length} for "$name": ${track.title}');
         try {
-          final path = await app.fetchTrack(track, folder);
+          final path = await app.fetchTrack(track, folder: folder);
           items.add(QueueItem(path: path, title: track.title, artist: track.artist, duration: track.duration));
           _store(name, items);
         } catch (error) {

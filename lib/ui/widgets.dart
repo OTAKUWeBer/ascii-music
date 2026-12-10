@@ -144,7 +144,8 @@ class KeyHint extends StatelessWidget {
     if (Ui.touch) {
       // No key is ever shown on a touch screen: each hint is a button named for what it does.
       if (keys.isEmpty) return Txt(action.contains('key closes') ? 'tap outside to close' : action, color: Ui.dim, ellipsis: false);
-      if (presses.length == 1) return _Chip(label: action, onTap: () => KeyRelay.press(presses.single.$2));
+      // Enter is a box's main action: its button is drawn in the accent colour.
+      if (presses.length == 1) return _Chip(label: action, primary: keys == 'enter', onTap: () => KeyRelay.press(presses.single.$2));
       // A pair of arrows that steps a value: one button each way.
       return Row(mainAxisSize: MainAxisSize.min, children: [
         for (final (n, (_, press)) in presses.indexed) ...[
@@ -182,9 +183,10 @@ bool shownOnTouch(String keys, String action) {
 
 /// A finger-sized button on the grid: a word in a ruled box that lights while pressed.
 class _Chip extends StatefulWidget {
-  const _Chip({required this.label, required this.onTap});
+  const _Chip({required this.label, required this.onTap, this.primary = false});
   final String label;
   final VoidCallback onTap;
+  final bool primary;
 
   @override
   State<_Chip> createState() => _ChipState();
@@ -204,8 +206,11 @@ class _ChipState extends State<_Chip> {
       onTap: widget.onTap,
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: 1.5 * Ui.ch, vertical: 6),
-        decoration: BoxDecoration(color: _pressed ? accent : Ui.hover, border: Border.all(color: _pressed ? accent : Ui.rule)),
-        child: Txt(widget.label, color: _pressed ? Ui.bg : Ui.bright, ellipsis: false),
+        decoration: BoxDecoration(
+          color: _pressed ? accent : (widget.primary ? accent.withValues(alpha: 0.16) : Ui.hover),
+          border: Border.all(color: _pressed || widget.primary ? accent : Ui.rule),
+        ),
+        child: Txt(widget.label, color: _pressed ? Ui.bg : (widget.primary ? accent : Ui.bright), ellipsis: false),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -16,6 +17,13 @@ import 'ui/theme.dart';
 /// [args] are files passed in by "Open with" or on the command line; they play straight away.
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // In a release build a part that fails to draw leaves a gap, not a grey screen over the player,
+  // and stray errors are logged instead of taking the app down.
+  if (!kDebugMode) ErrorWidget.builder = (_) => const SizedBox.shrink();
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('ascii-music: $error\n$stack');
+    return true;
+  };
   // Phones and tablets are driven by touch. ASCII_MUSIC_TOUCH=1 tries the touch layout on a desktop.
   Ui.touch = isMobile || Platform.environment['ASCII_MUSIC_TOUCH'] == '1';
   await WindowOps.setUp();

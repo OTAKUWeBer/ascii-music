@@ -204,7 +204,7 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
 
   Widget _layout(BuildContext context, Size size) {
     // A phone held upright gets a player of its own; cinema, ambient and landscape use the grid layout.
-    if (Ui.touch && !app.ambient && !app.cinema && !app.mini && size.height > size.width * 1.25) return _phone(size);
+    if (Ui.touch && !app.ambient && !app.cinema && !app.mini && size.height > size.width * 1.25) return _phone(context, size);
     final hazy = app.settings.look == 'hazy';
     final cinema = app.cinema;
     final ambient = app.ambient;
@@ -386,7 +386,7 @@ class _ScreenState extends State<Screen> with SingleTickerProviderStateMixin, Wi
 
   /// The upright phone: the cover as a square on top, what is playing under it, the controls at the
   /// bottom within reach of a thumb. Lyrics, the queue and the boxes open over all but the controls.
-  Widget _phone(Size size) {
+  Widget _phone(BuildContext context, Size size) {
     const pad = 16.0;
     const controlsH = _PhoneControls.height;
     final children = <Widget>[Positioned.fill(child: _Backdrop(app, _frame))];

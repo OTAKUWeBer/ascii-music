@@ -143,7 +143,8 @@ class AppController extends ChangeNotifier {
 
   String folderName(String folder) => folder.isNotEmpty ? (baseName(folder).isNotEmpty ? baseName(folder) : folder) : 'not set';
 
-  bool get toolsReady => tools_?.ytDlp == true && tools_?.ffmpeg == true;
+  // A phone runs yt-dlp inside the app and needs no ffmpeg.
+  bool get toolsReady => tools_?.ytDlp == true && (Platform.isAndroid || tools_?.ffmpeg == true);
 
   String found(bool ok) => ok ? 'found' : (installNote.isNotEmpty ? 'installing…' : 'not found');
 
@@ -953,7 +954,44 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<String> fetchTrack(OnlineTrack track, [String folder = '']) => withTools(() => online.downloadOnline(track, folders.download, withLyrics: settings.fetchLyrics, folder: folder));
+  Future<String> fetchTrack(OnlineTrack track, {String folder = '', void Function(String)? progress}) =>
+      withTools(() => online.downloadOnline(track, folders.download, withLyrics: settings.fetchLyrics, folder: folder, progress: progress));
+
+  /// Whether online search can fetch yet: yt-dlp (and on a computer, ffmpeg) is in place.
+  bool get onlineReady => toolsReady;
+
+  /// Sets up online mode from the online box's button: downloads yt-dlp and ffmpeg on a computer;
+  /// on a phone asks for storage, makes the download folder, unpacks the online engine and
+  /// downloads the latest yt-dlp into it. [report] tells how it goes.
+  Future<bool> setUpOnline(void Function(String) report) async {
+    if (!Platform.isAndroid) {
+      report('Downloading yt-dlp and ffmpeg. This takes a minute…');
+      final ok = await installTools();
+      report(ok ? 'Online mode is ready. Search for a song.' : '! $installNote');
+      return ok;
+    }
+    try {
+      report('Asking for leave to save music…');
+      if (!await storageAccess()) {
+        report('! Online mode needs leave to save music. Allow it in the phone settings, then try again.');
+        return false;
+      }
+      unawaited(Permission.notification.request().then((_) {}, onError: (_) {}));
+      await Directory(folders.download).create(recursive: true);
+      await tools.installTools(report, update: false);
+      tools_ = await tools.checkTools();
+      settingsMenu.refresh();
+      if (!toolsReady) {
+        report('! Setup did not finish. Try again.');
+        return false;
+      }
+      report('Online mode is ready. Search for a song.');
+      return true;
+    } catch (error) {
+      report('! ${errorText(error)}');
+      return false;
+    }
+  }
 
   // ---------- updates ----------
 
@@ -1118,8 +1156,8 @@ class AppController extends ChangeNotifier {
       MenuSection('lyrics', [
         MenuItem(label: 'timing offset', value: () => '${settings.lyricOffset > 0 ? '+' : ''}${settings.lyricOffset.toStringAsFixed(1)}s', run: changeOffset, stepper: true),
         MenuItem(label: 'find online (lrclib.net)', value: () => onOff(settings.onlineLyrics), run: (_) => toggleOnlineLyrics()),
-        // Phones cannot fetch tracks, so the fetch options stay on the desktop.
-        if (isDesktop)
+        // iPhones cannot fetch tracks, so the fetch options are for computers and Android.
+        if (isDesktop || Platform.isAndroid)
           MenuItem(
             label: 'save lyrics with fetched tracks',
             value: () => onOff(settings.fetchLyrics),
@@ -1132,13 +1170,13 @@ class AppController extends ChangeNotifier {
       ]),
       MenuSection('folders', [
         MenuItem(label: 'music folder…', value: () => folderName(folders.music), run: (_) => unawaited(chooseMusicFolder())),
-        if (isDesktop) MenuItem(label: 'download folder…', value: () => folderName(folders.download), run: (_) => unawaited(chooseDownloadFolder())),
+        if (isDesktop || Platform.isAndroid) MenuItem(label: 'download folder…', value: () => folderName(folders.download), run: (_) => unawaited(chooseDownloadFolder())),
       ]),
-      if (isDesktop)
+      if (isDesktop || Platform.isAndroid)
         MenuSection('online search', [
           MenuItem(
-            label: 'yt-dlp and ffmpeg',
-            value: () => installNote.isNotEmpty ? 'working…' : (tools_ == null ? '' : (toolsReady ? 'ready, enter updates' : 'missing, enter installs')),
+            label: Platform.isAndroid ? 'yt-dlp (online engine)' : 'yt-dlp and ffmpeg',
+            value: () => installNote.isNotEmpty ? 'working…' : (tools_ == null ? '' : (toolsReady ? (Ui.touch ? 'ready, tap to update' : 'ready, enter updates') : (Ui.touch ? 'not set up, tap' : 'missing, enter installs'))),
             run: (_) => unawaited(installTools(update: true)),
           ),
         ]),
